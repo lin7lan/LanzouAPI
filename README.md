@@ -58,11 +58,16 @@
     "msg": "解析成功",
     "name": "示例文件.zip",
     "filesize": "10.5 M",
+    "desc": "文件描述内容",
     "downUrl": "https://example.com/file/xxx.zip"
 }
 ```
 
+返回字段：`name` 文件名、`filesize` 文件大小、`desc` 文件描述、`downUrl` 下载直链。传入文件夹链接时，返回的是目录中第一个文件的名称、大小、描述和直链。
+
 失败时返回 `code=400` 和 `msg` 错误信息。
+
+解析结果默认缓存 15 分钟，命中缓存时会额外返回 `"fromCache": true`。
 
 ### 直接下载
 

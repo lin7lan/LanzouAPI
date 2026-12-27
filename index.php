@@ -2,7 +2,7 @@
 /**
  * @package Lanzou
  * @author Filmy,hanximeng
- * @version 1.4.4
+ * @version 1.4.7
  * @Date 2026-12-27
  * @link https://hanximeng.com
  */
@@ -47,7 +47,7 @@ if (!empty($parsedUrl['query'])) {
 	$url .= '?' . $parsedUrl['query'];
 }
 //缓存 key 由解析参数与缓存密钥共同生成，命中时直接返回，不再请求蓝奏云
-$cacheKey = md5($cacheSalt . '|v2|' . $url . '|' . $pwd . '|' . (isset($_GET['n']) ? $_GET['n'] : ''));
+$cacheKey = md5($cacheSalt . '|v4|' . $url . '|' . $pwd . '|' . (isset($_GET['n']) ? $_GET['n'] : ''));
 $cached = CacheGet($cacheKey);
 if ($cached !== false) {
 	if ($type == "down") {
@@ -62,6 +62,7 @@ if ($cached !== false) {
 	            'msg' => '解析成功',
 	            'name' => isset($cached['name']) ? $cached['name'] : "",
 	            'filesize' => isset($cached['filesize']) ? $cached['filesize'] : "",
+	            'desc' => isset($cached['desc']) ? $cached['desc'] : "",
 	            'downUrl' => isset($cached['downUrl']) ? $cached['downUrl'] : "",
 	            'fromCache' => true
 	        )
@@ -108,6 +109,8 @@ if(!isset($softName[1])) {
 if(!isset($softName[1])) {
 	preg_match('~div class="b"><span>(.*?)</span></div>~', $softInfo, $softName);
 }
+//取文件描述
+$softDesc = ExtractFileDesc($softInfo);
 //带密码的链接的处理
 if(strpos($softInfo, "function down_p(){") !== false  && empty($webpage)) {
 	if(empty($pwd)) {
@@ -245,6 +248,7 @@ $downUrl=preg_replace('/pid=(.*?.)&/', '', $downUrl);
 CacheSet($cacheKey, array(
 	'name' => isset($softName[1]) ? $softName[1] : "",
 	'filesize' => isset($softFilesize[1]) ? $softFilesize[1] : "",
+	'desc' => $softDesc,
 	'downUrl' => $downUrl
 ));
 //判断是否是直接下载
@@ -256,6 +260,7 @@ if ($type != "down") {
 	            'msg' => '解析成功',
 	            'name' => isset($softName[1]) ? $softName[1] : "",
 	            'filesize' => isset($softFilesize[1]) ? $softFilesize[1] : "",
+	            'desc' => $softDesc,
 	            'downUrl' => $downUrl
 	        )
 	        , JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
@@ -286,6 +291,7 @@ function MloocCurlHead($url, $UserAgent) {
 	for ($i = 0; $i < 3; $i++) {
 		$location = '';
 		$curl = curl_init();
+		curl_setopt($curl, CURLOPT_SHARE, CurlShareInit());
 		curl_setopt($curl, CURLOPT_URL, $url);
 		curl_setopt($curl, CURLOPT_HTTPHEADER, $headers);
 		curl_setopt($curl, CURLOPT_USERAGENT, $UserAgent);
@@ -343,7 +349,7 @@ function MloocCurlHead($url, $UserAgent) {
 			}
 			$post_data = http_build_query(array('file' => $fileMatch[1], 'el' => 2, 'sign' => $signMatch[1]));
 			for ($j = 0; $j < 2; $j++) {
-				usleep(2200000);
+				usleep(2000000); //服务端要求间隔约2秒，提前提交会返回 SignError
 				$result = MloocCurlRiskPost($ajaxUrl, $post_data, $url, $origin, $UserAgent, $cookies);
 				$data = json_decode($result, true);
 				if (is_array($data) && isset($data['zt'], $data['url']) && $data['zt'] == 1) {
@@ -370,6 +376,7 @@ function MloocCurlRiskPost($url, $post_data, $referer, $origin, $UserAgent, $coo
 		$pairs[] = $name . '=' . $value;
 	}
 	$curl = curl_init();
+	curl_setopt($curl, CURLOPT_SHARE, CurlShareInit());
 	curl_setopt($curl, CURLOPT_URL, $url);
 	curl_setopt($curl, CURLOPT_USERAGENT, $UserAgent);
 	curl_setopt($curl, CURLOPT_REFERER, $referer);
@@ -466,13 +473,51 @@ function GetFolderFirstFileUrl($html, $shareUrl, $origin, $UserAgent, $cookie, $
 	}
 	return array('url' => '', 'msg' => $msg);
 }
+//提取文件描述，兼容新版 n_box_des、旧版“文件描述”表格结构及 meta 备用字段
+function ExtractFileDesc($html) {
+	$desc = '';
+	if (preg_match('~<div[^>]*class="[^"]*n_box_des[^"]*"[^>]*>(.*?)</div>~su', $html, $match)) {
+		$desc = $match[1];
+	} elseif (preg_match('~文件描述[：:]?\s*</span>(.*?)</td>~su', $html, $match)) {
+		$desc = $match[1];
+	}
+	if (trim($desc) === '') {
+		if (preg_match('~<meta[^>]*name=["\']description["\'][^>]*content=["\']([^"\']*)["\']~iu', $html, $match)
+			|| preg_match('~<meta[^>]*content=["\']([^"\']*)["\'][^>]*name=["\']description["\']~iu', $html, $match)) {
+			$parts = explode('|', $match[1], 2);
+			if (isset($parts[1])) {
+				$desc = $parts[1];
+			}
+		}
+	}
+	if (trim($desc) === '') {
+		return '';
+	}
+	$desc = preg_replace('~<br\s*/?>~i', "\n", $desc);
+	$desc = html_entity_decode(strip_tags($desc), ENT_QUOTES, 'UTF-8');
+	return trim(str_replace("\xC2\xA0", ' ', $desc));
+}
 //JSON错误输出
 function JsonError($message) {
 	die(json_encode(array('code' => 400, 'msg' => $message), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 }
+//复用连接缓存（DNS/TCP/TLS），减少多次串行请求的握手开销
+function CurlShareInit() {
+	static $share = null;
+	if ($share === null) {
+		$share = curl_share_init();
+		if (defined('CURL_LOCK_DATA_CONNECT')) {
+			@curl_share_setopt($share, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
+		}
+		@curl_share_setopt($share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+		@curl_share_setopt($share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+	}
+	return $share;
+}
 //CURL函数
 function MloocCurlGet($url = '', $UserAgent = '', $cookie = '', $referer = '') {
 	$curl = curl_init();
+	curl_setopt($curl, CURLOPT_SHARE, CurlShareInit());
 	curl_setopt($curl, CURLOPT_URL, $url);
 	curl_setopt($curl, CURLOPT_FOLLOWLOCATION, 1);
 	curl_setopt($curl, CURLOPT_COOKIE , $cookie);
@@ -497,6 +542,7 @@ function MloocCurlGet($url = '', $UserAgent = '', $cookie = '', $referer = '') {
 //POST函数
 function MloocCurlPost($post_data = '', $url = '', $ifurl = '', $UserAgent = '',$cookie = '') {
 	$curl = curl_init();
+	curl_setopt($curl, CURLOPT_SHARE, CurlShareInit());
 	curl_setopt($curl, CURLOPT_URL, $url);
 	curl_setopt($curl, CURLOPT_COOKIE , $cookie);
 	curl_setopt($curl, CURLOPT_USERAGENT, $UserAgent);
