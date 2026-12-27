@@ -35,10 +35,3 @@ pwd:外链密码
 
 有密码：?url=https://www.lanzouq.com/i42Xxebssfg&pwd=1234
 
-## 反馈
-Github或许无法及时回复处理，以下为其余联系方式。
-
-### Gmail
-hanximeng.com@gmail.com
-
-## 本项目仅供学习交流，项目作者不保证其稳定性，如因站点变动导致无法使用继而对作者进行人身攻击，作者可选择随时停更或删除项目。
