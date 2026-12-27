@@ -2,7 +2,7 @@
 /**
  * @package Lanzou
  * @author Filmy,hanximeng
- * @version 1.4.3
+ * @version 1.4.4
  * @Date 2026-12-27
  * @link https://hanximeng.com
  */
@@ -80,6 +80,18 @@ if (strpos($softInfo, "文件取消分享了") !== false || strpos($softInfo, "�
 	        )
 	        , JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
 	    );
+}
+//目录分享链接：自动取目录中第一个文件，再按普通文件链接继续解析
+if (strpos($softInfo, 'filemoreajax.php') !== false) {
+	$folderResult = GetFolderFirstFileUrl($softInfo, $url, $origin, $UserAgent, $cookie, $pwd);
+	if (empty($folderResult['url'])) {
+		JsonError(!empty($folderResult['msg']) ? $folderResult['msg'] : '未在目录中找到可解析的文件');
+	}
+	$url = $folderResult['url'];
+	$softInfo = MloocCurlGetWithChallenge($url, $UserAgent, $cookie);
+	if (strpos($softInfo, "文件取消分享了") !== false || strpos($softInfo, "文件不存在") !== false) {
+		JsonError('文件取消分享了');
+	}
 }
 //取文件名称、大小
 preg_match('~style="font-size: 30px;text-align: center;padding: 56px 0px 20px 0px;">(.*?)</div>~', $softInfo, $softName);
@@ -395,6 +407,64 @@ function MloocCurlGetWithChallenge($url, $UserAgent, &$cookie, $referer = '') {
 		$response = MloocCurlGet($url, $UserAgent, 'acw_sc__v2='.$cookie, $referer);
 	}
 	return $response;
+}
+//目录分享页：请求 filemoreajax.php 获取文件列表，返回第一个可解析文件的链接
+function GetFolderFirstFileUrl($html, $shareUrl, $origin, $UserAgent, $cookie, $pwd) {
+	if (!preg_match("~url\s*:\s*['\"]([^'\"]*filemoreajax\.php[^'\"]*)['\"]~", $html, $urlMatch)) {
+		return array('url' => '', 'msg' => '');
+	}
+	$post_data = array();
+	$ajaxPart = substr($html, strpos($html, $urlMatch[0]));
+	if (preg_match("~data\s*:\s*\{(.*?)\}~s", $ajaxPart, $dataMatch)) {
+		//值可能是字面量，也可能是页面 JS 变量（如 't':ib92yl），变量需回查 var 赋值
+		preg_match_all("~['\"]([A-Za-z0-9_]+)['\"]\s*:\s*('(?:[^']*)'|\"(?:[^\"]*)\"|[A-Za-z_$][\w$]*|-?\d+)~", $dataMatch[1], $matches, PREG_SET_ORDER);
+		foreach ($matches as $match) {
+			$value = $match[2];
+			if ($value[0] === "'" || $value[0] === '"') {
+				$value = substr($value, 1, -1);
+			} elseif (!preg_match('~^-?\d+$~', $value)) {
+				if (!preg_match("~var\s+" . preg_quote($value, '~') . "\s*=\s*(['\"])(.*?)\\1~", $html, $varMatch)) {
+					continue;
+				}
+				$value = $varMatch[2];
+			}
+			$post_data[$match[1]] = $value;
+		}
+	}
+	if (empty($post_data['fid'])) {
+		return array('url' => '', 'msg' => '');
+	}
+	$post_data['pg'] = 1;
+	if ($pwd !== '') {
+		$post_data['pwd'] = $pwd;
+	}
+	$ajaxUrl = (strpos($urlMatch[1], 'http') === 0) ? $urlMatch[1] : $origin . '/' . ltrim($urlMatch[1], '/');
+	$response = MloocCurlPost(http_build_query($post_data), $ajaxUrl, $shareUrl, $UserAgent, $cookie === '' ? '' : 'acw_sc__v2=' . $cookie);
+	$json = json_decode($response, true);
+	if (!is_array($json)) {
+		return array('url' => '', 'msg' => '');
+	}
+	$msg = '';
+	if (isset($json['zt']) && $json['zt'] != 1) {
+		$msg = isset($json['info']) ? (string)$json['info'] : '';
+		if ($msg === '') {
+			$msg = isset($json['msg']) ? (string)$json['msg'] : '';
+		}
+	}
+	if (!isset($json['text']) || !is_array($json['text'])) {
+		return array('url' => '', 'msg' => $msg);
+	}
+	foreach ($json['text'] as $item) {
+		if (!is_array($item)) {
+			continue;
+		}
+		$id = isset($item['id']) ? (string)$item['id'] : '';
+		if ($id === '' || $id === '-1' || (isset($item['t']) && $item['t'] == 1)) {
+			continue; //跳过无效项和推广项
+		}
+		return array('url' => strpos($id, 'http') === 0 ? $id : $origin . '/' . ltrim($id, '/'), 'msg' => '');
+	}
+	return array('url' => '', 'msg' => $msg);
 }
 //JSON错误输出
 function JsonError($message) {
