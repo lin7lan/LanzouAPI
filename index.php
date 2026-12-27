@@ -2,8 +2,8 @@
 /**
  * @package Lanzou
  * @author Filmy,hanximeng
- * @version 1.4.2
- * @Date 2026-10-05
+ * @version 1.4.3
+ * @Date 2026-12-27
  * @link https://hanximeng.com
  */
 //屏蔽报错
@@ -47,7 +47,7 @@ if (!empty($parsedUrl['query'])) {
 	$url .= '?' . $parsedUrl['query'];
 }
 //缓存 key 由解析参数与缓存密钥共同生成，命中时直接返回，不再请求蓝奏云
-$cacheKey = md5($cacheSalt . '|' . $url . '|' . $pwd . '|' . (isset($_GET['n']) ? $_GET['n'] : ''));
+$cacheKey = md5($cacheSalt . '|v2|' . $url . '|' . $pwd . '|' . (isset($_GET['n']) ? $_GET['n'] : ''));
 $cached = CacheGet($cacheKey);
 if ($cached !== false) {
 	if ($type == "down") {
@@ -253,7 +253,8 @@ if ($type != "down") {
 	die;
 }
 //直链解析函数：蓝奏云 CDN 会先返回 ESA 挑战页，需按浏览器特征请求并算出 acw_sc__v2 重试，
-//302 响应中的 Location 才是最终直链（因此不能开启自动跳转，否则会直接下载整个文件）
+//通过后可能返回 302 直链（Location），也可能返回“环境异常”验证页（需用页面里的 file/sign 请求 ajax.php 换直链），
+//因此不能开启自动跳转，否则会直接下载整个文件
 function MloocCurlHead($url, $UserAgent) {
 	$cookies = array();
 	$headers = array(
@@ -315,9 +316,66 @@ function MloocCurlHead($url, $UserAgent) {
 			$cookies['acw_sc__v2'] = acw_sc_v2_simple($match[1]);
 			continue;
 		}
+		//环境异常验证页：页面给出 file/sign，需等待约 2 秒后再 POST 同目录 ajax.php 换取最终直链
+		if (preg_match("~'file'\\s*:\\s*'([^']+)'~", (string)$response, $fileMatch)
+			&& preg_match("~'sign'\\s*:\\s*'([^']+)'~", (string)$response, $signMatch)) {
+			$parts = parse_url($url);
+			$origin = $parts['scheme'] . '://' . $parts['host'];
+			$dir = preg_replace('~/[^/]*$~', '/', isset($parts['path']) ? $parts['path'] : '/');
+			$ajaxUrl = 'ajax.php';
+			if (preg_match("~url\\s*:\\s*['\"]([^'\"]*ajax\\.php[^'\"]*)['\"]~", (string)$response, $ajaxMatch)) {
+				$ajaxUrl = $ajaxMatch[1];
+			}
+			if (strpos($ajaxUrl, 'http') !== 0) {
+				$ajaxUrl = $origin . ($ajaxUrl[0] === '/' ? '' : $dir) . $ajaxUrl;
+			}
+			$post_data = http_build_query(array('file' => $fileMatch[1], 'el' => 2, 'sign' => $signMatch[1]));
+			for ($j = 0; $j < 2; $j++) {
+				usleep(2200000);
+				$result = MloocCurlRiskPost($ajaxUrl, $post_data, $url, $origin, $UserAgent, $cookies);
+				$data = json_decode($result, true);
+				if (is_array($data) && isset($data['zt'], $data['url']) && $data['zt'] == 1) {
+					$final = $data['url'];
+					if ($final !== '' && $final[0] !== '?') {
+						if (strpos($final, '//') === 0) {
+							$final = 'https:' . $final;
+						} elseif ($final[0] === '/') {
+							$final = $origin . $final;
+						}
+						return $final;
+					}
+				}
+			}
+		}
 		break;
 	}
 	return '';
+}
+//环境异常验证页的 ajax.php 提交：携带页面 Cookie、Referer 与 Origin，返回 JSON
+function MloocCurlRiskPost($url, $post_data, $referer, $origin, $UserAgent, $cookies) {
+	$pairs = array();
+	foreach ($cookies as $name => $value) {
+		$pairs[] = $name . '=' . $value;
+	}
+	$curl = curl_init();
+	curl_setopt($curl, CURLOPT_URL, $url);
+	curl_setopt($curl, CURLOPT_USERAGENT, $UserAgent);
+	curl_setopt($curl, CURLOPT_REFERER, $referer);
+	curl_setopt($curl, CURLOPT_COOKIE, implode('; ', $pairs));
+	curl_setopt($curl, CURLOPT_HTTPHEADER, array(
+		'Accept: application/json, text/javascript, */*; q=0.01',
+		'Content-Type: application/x-www-form-urlencoded; charset=UTF-8',
+		'Origin: ' . $origin,
+		'X-Requested-With: XMLHttpRequest'
+	));
+	curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, false);
+	curl_setopt($curl, CURLOPT_SSL_VERIFYHOST, false);
+	curl_setopt($curl, CURLOPT_ENCODING, 'gzip');
+	curl_setopt($curl, CURLOPT_RETURNTRANSFER, 1);
+	curl_setopt($curl, CURLOPT_TIMEOUT, 10);
+	curl_setopt($curl, CURLOPT_POST, 1);
+	curl_setopt($curl, CURLOPT_POSTFIELDS, $post_data);
+	return curl_exec($curl);
 }
 //2025-03-17 新增后缀自定义功能 https://github.com/hanximeng/LanzouAPI/issues/26
 //新版直链形如 https://xxx/file/xxx.txt?sg=...&fileName=xxx.txt，其中 sg 签名包含路径，改路径会 403，
